@@ -1,0 +1,204 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  ACCOUNTANT
+  VIEWER
+  KASIR
+}
+
+enum CashBankKind {
+  CASH
+  BANK
+}
+
+enum CashBankDirection {
+  IN
+  OUT
+}
+
+enum CashBankStatus {
+  POSTED
+  REVERSED
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum NormalBalance {
+  DEBIT
+  CREDIT
+}
+
+enum CashFlowCategory {
+  NONE
+  OPERATING
+  INVESTING
+  FINANCING
+}
+
+enum JournalStatus {
+  DRAFT
+  POSTED
+  VOID
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(VIEWER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  createdJournals     JournalEntry[]        @relation("CreatedBy")
+  postedJournals      JournalEntry[]        @relation("PostedBy")
+  voidedJournals      JournalEntry[]        @relation("VoidedBy")
+  createdCashBankTxs  CashBankTransaction[] @relation("CashBankCreatedBy")
+  reversedCashBankTxs CashBankTransaction[] @relation("CashBankReversedBy")
+  auditLogs           AuditLog[]
+}
+
+model CompanyProfile {
+  id                   String   @id @default("default")
+  name                 String   @default("UMKM Sejahtera Indonesia")
+  legalName            String?
+  npwp                 String?
+  address              String?
+  phone                String?
+  email                String?
+  fiscalYearStartMonth Int      @default(1)
+  currency             String   @default("IDR")
+  updatedAt            DateTime @updatedAt
+}
+
+model Account {
+  id               String           @id @default(cuid())
+  code             String           @unique
+  name             String
+  type             AccountType
+  normalBalance    NormalBalance
+  level            Int              @default(1)
+  isHeader         Boolean          @default(false)
+  isCashAccount    Boolean          @default(false)
+  cashBankKind     CashBankKind?
+  cashFlowCategory CashFlowCategory @default(NONE)
+  isSystem         Boolean          @default(false)
+  isActive         Boolean          @default(true)
+  description      String?
+  parentId         String?
+  parent           Account?         @relation("AccountHierarchy", fields: [parentId], references: [id])
+  children         Account[]        @relation("AccountHierarchy")
+  journalLines        JournalLine[]
+  cashBankAccountTxs  CashBankTransaction[] @relation("CashBankAccount")
+  counterAccountTxs   CashBankTransaction[] @relation("CashBankCounterAccount")
+  createdAt           DateTime              @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([type, code])
+  @@index([parentId])
+}
+
+model JournalEntry {
+  id           String        @id @default(cuid())
+  entryNumber  String        @unique
+  date         DateTime      @db.Date
+  reference    String?
+  description  String
+  status       JournalStatus @default(DRAFT)
+  createdById  String
+  createdBy    User          @relation("CreatedBy", fields: [createdById], references: [id])
+  postedById   String?
+  postedBy     User?         @relation("PostedBy", fields: [postedById], references: [id])
+  postedAt     DateTime?
+  voidedById   String?
+  voidedBy     User?         @relation("VoidedBy", fields: [voidedById], references: [id])
+  voidedAt     DateTime?
+  voidReason   String?
+  reversalOfId String?       @unique
+  reversalOf   JournalEntry? @relation("JournalReversal", fields: [reversalOfId], references: [id])
+  reversedBy   JournalEntry? @relation("JournalReversal")
+  lines              JournalLine[]
+  cashBankTx         CashBankTransaction? @relation("CashBankJournal")
+  cashBankReversalTx CashBankTransaction? @relation("CashBankReversalJournal")
+  createdAt          DateTime             @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([date, status])
+  @@index([status])
+}
+
+model JournalLine {
+  id             String       @id @default(cuid())
+  journalEntryId String
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  accountId      String
+  account        Account      @relation(fields: [accountId], references: [id])
+  description    String?
+  debit          Decimal      @default(0) @db.Decimal(18, 2)
+  credit         Decimal      @default(0) @db.Decimal(18, 2)
+  lineOrder      Int          @default(0)
+
+  @@index([accountId])
+  @@index([journalEntryId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model CashBankTransaction {
+  id                     String            @id @default(cuid())
+  transactionNumber      String            @unique
+  bookKind               CashBankKind
+  date                   DateTime          @db.Date
+  direction              CashBankDirection
+  cashBankAccountId      String
+  cashBankAccount        Account           @relation("CashBankAccount", fields: [cashBankAccountId], references: [id])
+  counterAccountId       String
+  counterAccount         Account           @relation("CashBankCounterAccount", fields: [counterAccountId], references: [id])
+  amount                 Decimal           @db.Decimal(18, 2)
+  description            String
+  reference              String?
+  status                 CashBankStatus    @default(POSTED)
+  journalEntryId         String            @unique
+  journalEntry           JournalEntry      @relation("CashBankJournal", fields: [journalEntryId], references: [id])
+  reversalJournalEntryId String?           @unique
+  reversalJournalEntry   JournalEntry?     @relation("CashBankReversalJournal", fields: [reversalJournalEntryId], references: [id])
+  createdById            String
+  createdBy              User              @relation("CashBankCreatedBy", fields: [createdById], references: [id])
+  reversedById           String?
+  reversedBy             User?             @relation("CashBankReversedBy", fields: [reversedById], references: [id])
+  reversedAt             DateTime?         @db.Timestamptz(6)
+  reversalReason         String?
+  createdAt              DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt              DateTime          @updatedAt @db.Timestamptz(6)
+
+  @@index([bookKind, date])
+  @@index([cashBankAccountId, date])
+  @@index([status])
+}
